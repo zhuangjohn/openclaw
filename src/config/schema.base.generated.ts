@@ -23963,6 +23963,11 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
       help: 'Controls which sessions can be targeted by sessions_list/sessions_history/sessions_send. ("tree" default = current session + spawned subagent sessions; "self" = only current; "agent" = any session in the current agent id; "all" = any session; cross-agent still requires tools.agentToAgent).',
       tags: ["storage", "tools"],
     },
+    "tools.sessions.sendControlPlaneTimeoutMs": {
+      label: "Sessions Send Control-plane Timeout (ms)",
+      help: "Timeout in ms for sessions_send control-plane Gateway RPCs (start, resolve, transcript reads). Default: 30000.",
+      tags: ["tools"],
+    },
     "tools.exec.notifyOnExit": {
       label: "Exec Notify On Exit",
       help: "When true (default), backgrounded exec sessions on exit and node exec lifecycle events enqueue a system event and request a heartbeat.",

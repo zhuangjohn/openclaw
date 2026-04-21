@@ -89,12 +89,18 @@ export async function readLatestAssistantReplySnapshot(params: {
   sessionKey: string;
   limit?: number;
   callGateway?: GatewayCaller;
+  timeoutMs?: number;
 }): Promise<AssistantReplySnapshot> {
+  const timeoutMs =
+    typeof params.timeoutMs === "number" && Number.isFinite(params.timeoutMs)
+      ? Math.max(1, Math.floor(params.timeoutMs))
+      : undefined;
   const history = await (params.callGateway ?? runWaitDeps.callGateway)<{
     messages: Array<unknown>;
   }>({
     method: "chat.history",
     params: { sessionKey: params.sessionKey, limit: params.limit ?? 50 },
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
   return resolveLatestAssistantReplySnapshot(
     stripToolMessages(Array.isArray(history?.messages) ? history.messages : []),
@@ -105,12 +111,14 @@ export async function readLatestAssistantReply(params: {
   sessionKey: string;
   limit?: number;
   callGateway?: GatewayCaller;
+  timeoutMs?: number;
 }): Promise<string | undefined> {
   return (
     await readLatestAssistantReplySnapshot({
       sessionKey: params.sessionKey,
       limit: params.limit,
       callGateway: params.callGateway,
+      timeoutMs: params.timeoutMs,
     })
   ).text;
 }
@@ -170,6 +178,7 @@ export async function waitForAgentRunAndReadUpdatedAssistantReply(params: {
     sessionKey: params.sessionKey,
     limit: params.limit,
     callGateway: params.callGateway,
+    timeoutMs: Math.min(params.timeoutMs + 2000, 62_000),
   });
   const baselineFingerprint = params.baseline?.fingerprint;
   const replyText =

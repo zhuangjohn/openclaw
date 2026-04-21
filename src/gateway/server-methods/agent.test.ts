@@ -7,6 +7,7 @@ import {
   setDetachedTaskLifecycleRuntime,
 } from "../../tasks/detached-task-runtime.js";
 import { findTaskByRunId, resetTaskRegistryForTests } from "../../tasks/task-registry.js";
+import { installInMemoryTaskRegistryRuntime } from "../../test-utils/task-registry-runtime.js";
 import { withTempDir } from "../../test-helpers/temp-dir.js";
 import { agentHandlers } from "./agent.js";
 import { expectSubagentFollowupReactivation } from "./subagent-followup.test-helpers.js";
@@ -326,6 +327,8 @@ async function invokeAgentIdentityGet(
 }
 
 describe("gateway agent handler", () => {
+  installInMemoryTaskRegistryRuntime();
+
   afterEach(() => {
     if (ORIGINAL_STATE_DIR === undefined) {
       delete process.env.OPENCLAW_STATE_DIR;
@@ -334,6 +337,7 @@ describe("gateway agent handler", () => {
     }
     resetDetachedTaskLifecycleRuntimeForTests();
     resetTaskRegistryForTests();
+    installInMemoryTaskRegistryRuntime();
     mocks.resolveBareResetBootstrapFileAccess.mockReset().mockReturnValue(true);
   });
 
@@ -977,6 +981,7 @@ describe("gateway agent handler", () => {
     await withTempDir({ prefix: "openclaw-gateway-agent-task-" }, async (root) => {
       process.env.OPENCLAW_STATE_DIR = root;
       resetTaskRegistryForTests();
+      installInMemoryTaskRegistryRuntime();
       primeMainAgentRun();
 
       await invokeAgent(
@@ -1000,6 +1005,7 @@ describe("gateway agent handler", () => {
     await withTempDir({ prefix: "openclaw-gateway-agent-seam-" }, async (root) => {
       process.env.OPENCLAW_STATE_DIR = root;
       resetTaskRegistryForTests();
+      installInMemoryTaskRegistryRuntime();
       primeMainAgentRun();
 
       const defaultRuntime = getDetachedTaskLifecycleRuntime();

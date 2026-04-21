@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CURRENT_SESSION_VERSION, SessionManager } from "@mariozechner/pi-coding-agent";
 import { resolveSendableOutboundReplyParts } from "openclaw/plugin-sdk/reply-payload";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
@@ -1603,6 +1604,22 @@ function broadcastChatError(params: {
   params.context.agentRunSeq.delete(params.runId);
 }
 
+function resolveTestChatHistoryDelayMs(): number {
+  const raw = process.env.OPENCLAW_TEST_CHAT_HISTORY_DELAY_MS;
+  if (!raw) {
+    return 0;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) {
+    return 0;
+  }
+  const rounded = Math.floor(parsed);
+  if (rounded <= 0) {
+    return 0;
+  }
+  return Math.min(rounded, 120_000);
+}
+
 export const chatHandlers: GatewayRequestHandlers = {
   "chat.history": async ({ params, respond, context }) => {
     if (!validateChatHistoryParams(params)) {
@@ -1621,6 +1638,12 @@ export const chatHandlers: GatewayRequestHandlers = {
       limit?: number;
       maxChars?: number;
     };
+
+    const injectedDelayMs = resolveTestChatHistoryDelayMs();
+    if (injectedDelayMs > 0) {
+      context.logGateway.debug(`test chat.history delay injected delayMs=${injectedDelayMs}`);
+      await sleep(injectedDelayMs);
+    }
     const { cfg, storePath, entry } = loadSessionEntry(sessionKey);
     const sessionId = entry?.sessionId;
     const sessionAgentId = resolveSessionAgentId({ sessionKey, config: cfg });

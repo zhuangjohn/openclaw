@@ -134,9 +134,24 @@ type FileMeta = {
   updatedAtMs: number;
 };
 
-function isPathInsideDirectory(rootDir: string, candidatePath: string): boolean {
-  const relative = path.relative(rootDir, candidatePath);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+type PathApi = typeof path.posix;
+
+function resolveWorkspacePathApi(workspaceDir: string): PathApi {
+  const trimmed = workspaceDir.trim();
+  // Some tests (and some runtimes) use POSIX-looking workspace roots like
+  // "/workspace/main" even when executing on Windows. Using the platform
+  // default path module would turn these into "\\workspace\\main" and break
+  // filesystem mocks / path comparisons.
+  return trimmed.startsWith("/") ? path.posix : path;
+}
+
+function isPathInsideDirectory(rootDir: string, candidatePath: string, api: PathApi): boolean {
+  const relative = api.relative(rootDir, candidatePath);
+  return relative === "" || (!relative.startsWith("..") && !api.isAbsolute(relative));
+}
+
+function joinWorkspacePath(workspaceDir: string, name: string): string {
+  return resolveWorkspacePathApi(workspaceDir).join(workspaceDir, name);
 }
 
 async function statWorkspaceFileSafely(
@@ -144,9 +159,10 @@ async function statWorkspaceFileSafely(
   name: string,
 ): Promise<FileMeta | null> {
   try {
+    const api = resolveWorkspacePathApi(workspaceDir);
     const workspaceReal = await fs.realpath(workspaceDir);
-    const candidatePath = path.resolve(workspaceReal, name);
-    if (!isPathInsideDirectory(workspaceReal, candidatePath)) {
+    const candidatePath = api.resolve(workspaceReal, name);
+    if (!isPathInsideDirectory(workspaceReal, candidatePath, api)) {
       return null;
     }
 
@@ -156,7 +172,7 @@ async function statWorkspaceFileSafely(
     }
 
     const realPath = await fs.realpath(candidatePath);
-    if (!isPathInsideDirectory(workspaceReal, realPath)) {
+    if (!isPathInsideDirectory(workspaceReal, realPath, api)) {
       return null;
     }
 
@@ -187,7 +203,7 @@ async function listAgentFiles(workspaceDir: string, options?: { hideBootstrap?: 
     ? BOOTSTRAP_FILE_NAMES_POST_ONBOARDING
     : BOOTSTRAP_FILE_NAMES;
   for (const name of bootstrapFileNames) {
-    const filePath = path.join(workspaceDir, name);
+    const filePath = joinWorkspacePath(workspaceDir, name);
     const meta = await statWorkspaceFileSafely(workspaceDir, name);
     if (meta) {
       files.push({
@@ -206,7 +222,7 @@ async function listAgentFiles(workspaceDir: string, options?: { hideBootstrap?: 
   if (primaryMeta) {
     files.push({
       name: DEFAULT_MEMORY_FILENAME,
-      path: path.join(workspaceDir, DEFAULT_MEMORY_FILENAME),
+      path: joinWorkspacePath(workspaceDir, DEFAULT_MEMORY_FILENAME),
       missing: false,
       size: primaryMeta.size,
       updatedAtMs: primaryMeta.updatedAtMs,
@@ -216,7 +232,7 @@ async function listAgentFiles(workspaceDir: string, options?: { hideBootstrap?: 
     if (altMeta) {
       files.push({
         name: DEFAULT_MEMORY_ALT_FILENAME,
-        path: path.join(workspaceDir, DEFAULT_MEMORY_ALT_FILENAME),
+        path: joinWorkspacePath(workspaceDir, DEFAULT_MEMORY_ALT_FILENAME),
         missing: false,
         size: altMeta.size,
         updatedAtMs: altMeta.updatedAtMs,
@@ -224,7 +240,7 @@ async function listAgentFiles(workspaceDir: string, options?: { hideBootstrap?: 
     } else {
       files.push({
         name: DEFAULT_MEMORY_FILENAME,
-        path: path.join(workspaceDir, DEFAULT_MEMORY_FILENAME),
+        path: joinWorkspacePath(workspaceDir, DEFAULT_MEMORY_FILENAME),
         missing: true,
       });
     }

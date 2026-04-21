@@ -872,6 +872,7 @@ export const ToolsSchema = z
     sessions: z
       .object({
         visibility: z.enum(["self", "tree", "agent", "all"]).optional(),
+        sendControlPlaneTimeoutMs: z.number().int().positive().optional(),
       })
       .strict()
       .optional(),

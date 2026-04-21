@@ -608,6 +608,14 @@ export type ToolsConfig = {
      * - "all": any session (cross-agent still requires tools.agentToAgent)
      */
     visibility?: SessionsToolsVisibility;
+
+    /**
+     * Timeout (ms) for sessions_send control-plane Gateway RPCs (agent start, session resolution, chat.history reads).
+     * This does not affect the model run itself; it controls how long the CLI/tool waits for the Gateway to respond.
+     *
+     * Default: 30000
+     */
+    sendControlPlaneTimeoutMs?: number;
   };
   /** Elevated exec permissions for the host machine. */
   elevated?: {

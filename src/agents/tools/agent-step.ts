@@ -45,7 +45,7 @@ export async function runAgentStep(params: {
         sourceTool: params.sourceTool ?? "sessions_send",
       },
     },
-    timeoutMs: 10_000,
+    timeoutMs: Math.max(10_000, Math.min(Math.floor(params.timeoutMs), 60_000)),
   });
 
   const stepRunId = typeof response?.runId === "string" && response.runId ? response.runId : "";
@@ -54,6 +54,7 @@ export async function runAgentStep(params: {
     runId: resolvedRunId,
     sessionKey: params.sessionKey,
     timeoutMs: Math.min(params.timeoutMs, 60_000),
+    callGateway: agentStepDeps.callGateway,
   });
   if (result.status !== "ok") {
     return undefined;
