@@ -42,7 +42,6 @@ export function resolveAnnounceTargetFromKey(sessionKey: string): AnnounceTarget
   return {
     channel,
     to: normalized ?? (normalizedChannel ? genericTarget : parsed.id),
-    accountId: parsed.accountId,
     threadId: parsed.threadId,
   };
 }
