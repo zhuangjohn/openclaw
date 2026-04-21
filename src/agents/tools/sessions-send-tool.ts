@@ -43,17 +43,44 @@ const SessionsSendToolSchema = Type.Object({
 type GatewayCaller = typeof callGateway;
 const SESSIONS_SEND_REPLY_HISTORY_LIMIT = 50;
 
+// Default to fire-and-forget (announce) so sends don't block when the target session
+// is busy or running long jobs. Use timeoutSeconds > 0 to explicitly wait for a reply.
+const DEFAULT_SESSIONS_SEND_TIMEOUT_SECONDS = 0;
+const DEFAULT_SESSIONS_SEND_CONTROL_PLANE_TIMEOUT_MS = 30_000;
+
+function resolveSessionsSendControlPlaneTimeoutMs(cfg: OpenClawConfig | undefined) {
+  const configured = cfg?.tools?.sessions?.sendControlPlaneTimeoutMs;
+  if (typeof configured === "number" && Number.isFinite(configured)) {
+    return clampSessionsSendGatewayTimeoutMs(configured);
+  }
+  return DEFAULT_SESSIONS_SEND_CONTROL_PLANE_TIMEOUT_MS;
+}
+const MIN_SESSIONS_SEND_CONTROL_PLANE_TIMEOUT_MS = 10_000;
+const MAX_SESSIONS_SEND_CONTROL_PLANE_TIMEOUT_MS = 60_000;
+
+function clampSessionsSendGatewayTimeoutMs(timeoutMs: number) {
+  const rounded = Math.floor(timeoutMs);
+  const normalized = Number.isFinite(rounded)
+    ? rounded
+    : DEFAULT_SESSIONS_SEND_CONTROL_PLANE_TIMEOUT_MS;
+  return Math.max(
+    MIN_SESSIONS_SEND_CONTROL_PLANE_TIMEOUT_MS,
+    Math.min(normalized, MAX_SESSIONS_SEND_CONTROL_PLANE_TIMEOUT_MS),
+  );
+}
+
 async function startAgentRun(params: {
   callGateway: GatewayCaller;
   runId: string;
   sendParams: Record<string, unknown>;
   sessionKey: string;
+  timeoutMs: number;
 }): Promise<{ ok: true; runId: string } | { ok: false; result: ReturnType<typeof jsonResult> }> {
   try {
     const response = await params.callGateway<{ runId: string }>({
       method: "agent",
       params: params.sendParams,
-      timeoutMs: 10_000,
+      timeoutMs: clampSessionsSendGatewayTimeoutMs(params.timeoutMs),
     });
     return {
       ok: true,
@@ -93,6 +120,17 @@ export function createSessionsSendTool(opts?: {
       const message = readStringParam(params, "message", { required: true });
       const { cfg, mainKey, alias, effectiveRequesterKey, restrictToSpawned } =
         resolveSessionToolContext(opts);
+
+      const timeoutSeconds =
+        typeof params.timeoutSeconds === "number" && Number.isFinite(params.timeoutSeconds)
+          ? Math.max(0, Math.floor(params.timeoutSeconds))
+          : DEFAULT_SESSIONS_SEND_TIMEOUT_SECONDS;
+      const timeoutMs = timeoutSeconds * 1000;
+      const announceTimeoutMs = timeoutSeconds === 0 ? 30_000 : timeoutMs;
+      const controlPlaneTimeoutMs =
+        timeoutSeconds === 0
+          ? resolveSessionsSendControlPlaneTimeoutMs(cfg)
+          : clampSessionsSendGatewayTimeoutMs(timeoutMs);
 
       const a2aPolicy = createAgentToAgentPolicy(cfg);
       const sessionVisibility = resolveEffectiveSessionToolsVisibility({
@@ -154,7 +192,7 @@ export function createSessionsSendTool(opts?: {
           const resolved = await gatewayCall<{ key: string }>({
             method: "sessions.resolve",
             params: resolveParams,
-            timeoutMs: 10_000,
+            timeoutMs: controlPlaneTimeoutMs,
           });
           resolvedKey = normalizeOptionalString(resolved?.key) ?? "";
         } catch (err) {
@@ -228,12 +266,6 @@ export function createSessionsSendTool(opts?: {
       // Normalize sessionKey/sessionId input into a canonical session key.
       const resolvedKey = visibleSession.key;
       const displayKey = visibleSession.displayKey;
-      const timeoutSeconds =
-        typeof params.timeoutSeconds === "number" && Number.isFinite(params.timeoutSeconds)
-          ? Math.max(0, Math.floor(params.timeoutSeconds))
-          : 30;
-      const timeoutMs = timeoutSeconds * 1000;
-      const announceTimeoutMs = timeoutSeconds === 0 ? 30_000 : timeoutMs;
       const idempotencyKey = crypto.randomUUID();
       let runId: string = idempotencyKey;
       const visibilityGuard = await createSessionVisibilityGuard({
@@ -263,6 +295,7 @@ export function createSessionsSendTool(opts?: {
               sessionKey: resolvedKey,
               limit: SESSIONS_SEND_REPLY_HISTORY_LIMIT,
               callGateway: gatewayCall,
+              timeoutMs: controlPlaneTimeoutMs,
             });
 
       const agentMessageContext = buildAgentToAgentMessageContext({
@@ -309,6 +342,7 @@ export function createSessionsSendTool(opts?: {
           runId,
           sendParams,
           sessionKey: displayKey,
+          timeoutMs: controlPlaneTimeoutMs,
         });
         if (!start.ok) {
           return start.result;
@@ -328,6 +362,7 @@ export function createSessionsSendTool(opts?: {
         runId,
         sendParams,
         sessionKey: displayKey,
+        timeoutMs: controlPlaneTimeoutMs,
       });
       if (!start.ok) {
         return start.result;
