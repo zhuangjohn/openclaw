@@ -953,8 +953,9 @@ describe("sessions tools", () => {
         ),
     );
     expect(replySteps).toHaveLength(2);
+    // Announcements should be delivered back to the requester (caller) context.
     expect(sendParams).toMatchObject({
-      to: "group:target",
+      to: "group:req",
       channel: "discord",
       message: "announce now",
     });
@@ -965,7 +966,10 @@ describe("sessions tools", () => {
     let agentCallCount = 0;
     let lastWaitedRunId: string | undefined;
     const replyByRunId = new Map<string, string>();
-    const requesterKey = "discord:group:req";
+
+    // Use a non-channel session key so announce target must be hydrated via sessions.list.
+    // Announcements should still go back to the requester session (caller).
+    const requesterKey = "agent:main:requester";
     const targetKey = "agent:main:worker";
     let sendParams: {
       to?: string;
@@ -1022,7 +1026,7 @@ describe("sessions tools", () => {
         return {
           sessions: [
             {
-              key: targetKey,
+              key: requesterKey,
               deliveryContext: {
                 channel: "whatsapp",
                 to: "123@g.us",

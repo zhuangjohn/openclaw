@@ -12,6 +12,7 @@ import {
   buildAgentToAgentReplyContext,
   isAnnounceSkip,
   isReplySkip,
+  resolveAnnounceTargetFromKey,
 } from "./sessions-send-helpers.js";
 
 const log = createSubsystemLogger("agents/sessions-send");
@@ -61,11 +62,23 @@ export async function runSessionsSendA2AFlow(params: {
       return;
     }
 
+    // Replies/announcements should be delivered back to the requester session when available,
+    // so that sessions_send behaves like a request/response pair (1:1 with the sender session).
+    // Fall back to the target session if requester context is missing.
+    const announceKey = params.requesterSessionKey ?? params.targetSessionKey;
+    const announceDisplayKey = params.requesterSessionKey ?? params.displayKey;
+
     const announceTarget = await resolveAnnounceTarget({
-      sessionKey: params.targetSessionKey,
-      displayKey: params.displayKey,
+      sessionKey: announceKey,
+      displayKey: announceDisplayKey,
     });
-    const targetChannel = announceTarget?.channel ?? "unknown";
+
+    // Keep the target channel label stable in prompts (it describes the target session), even
+    // when the outward announce destination is the requester.
+    const targetChannel =
+      resolveAnnounceTargetFromKey(params.targetSessionKey)?.channel ??
+      resolveAnnounceTargetFromKey(params.displayKey)?.channel ??
+      "unknown";
 
     if (
       params.maxPingPongTurns > 0 &&
@@ -140,7 +153,7 @@ export async function runSessionsSendA2AFlow(params: {
             threadId: announceTarget.threadId,
             idempotencyKey: crypto.randomUUID(),
           },
-          timeoutMs: 10_000,
+          timeoutMs: Math.max(10_000, Math.min(Math.floor(params.announceTimeoutMs), 60_000)),
         });
       } catch (err) {
         log.warn("sessions_send announce delivery failed", {
