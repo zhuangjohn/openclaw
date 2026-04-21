@@ -30,6 +30,14 @@ let sessionsSendA2ADeps: {
   callGateway: GatewayCaller;
 } = defaultSessionsSendA2ADeps;
 
+const ANNOUNCE_PLACEHOLDER_MESSAGE = "Agent-to-agent announce step.";
+
+function isAnnouncePlaceholderEcho(text: string) {
+  const normalized = text.trim().toLowerCase();
+  const placeholder = ANNOUNCE_PLACEHOLDER_MESSAGE.toLowerCase();
+  return normalized === placeholder || normalized === placeholder.replace(/\.$/, "");
+}
+
 export async function runSessionsSendA2AFlow(params: {
   targetSessionKey: string;
   displayKey: string;
@@ -133,7 +141,7 @@ export async function runSessionsSendA2AFlow(params: {
     });
     const announceReply = await runAgentStep({
       sessionKey: params.targetSessionKey,
-      message: "Agent-to-agent announce step.",
+      message: ANNOUNCE_PLACEHOLDER_MESSAGE,
       extraSystemPrompt: announcePrompt,
       timeoutMs: params.announceTimeoutMs,
       lane: resolveNestedAgentLaneForSession(params.targetSessionKey),
@@ -141,13 +149,19 @@ export async function runSessionsSendA2AFlow(params: {
       sourceChannel: params.requesterChannel,
       sourceTool: "sessions_send",
     });
-    if (announceTarget && announceReply && announceReply.trim() && !isAnnounceSkip(announceReply)) {
+    const trimmedAnnounceReply = announceReply?.trim();
+    if (
+      announceTarget &&
+      trimmedAnnounceReply &&
+      !isAnnounceSkip(trimmedAnnounceReply) &&
+      !isAnnouncePlaceholderEcho(trimmedAnnounceReply)
+    ) {
       try {
         await sessionsSendA2ADeps.callGateway({
           method: "send",
           params: {
             to: announceTarget.to,
-            message: announceReply.trim(),
+            message: trimmedAnnounceReply,
             channel: announceTarget.channel,
             accountId: announceTarget.accountId,
             threadId: announceTarget.threadId,
