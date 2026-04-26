@@ -201,6 +201,7 @@ describe("sessions tools", () => {
     expect(schemaProp("sessions_list", "activeMinutes").type).toBe("number");
     expect(schemaProp("sessions_list", "messageLimit").type).toBe("number");
     expect(schemaProp("sessions_send", "timeoutSeconds").type).toBe("number");
+    expect(schemaProp("sessions_send", "enqueueOnly").type).toBe("boolean");
   });
 
   it("sessions_list filters kinds and includes messages", async () => {
@@ -793,6 +794,47 @@ describe("sessions tools", () => {
     expect(waitCalls).toHaveLength(8);
     expect(historyOnlyCalls).toHaveLength(9);
     expect(sendCallCount).toBe(0);
+  });
+
+  it("sessions_send supports enqueue-only delivery", async () => {
+    const calls: Array<{ method?: string; params?: unknown }> = [];
+    callGatewayMock.mockImplementation(async (opts: unknown) => {
+      const request = opts as { method?: string; params?: unknown };
+      calls.push(request);
+      if (request.method === "sessions.enqueue") {
+        return { ok: true, key: "main", messageId: "m-1" };
+      }
+      if (request.method === "agent") {
+        throw new Error("agent should not be called for enqueueOnly");
+      }
+      if (request.method === "sessions.resolve") {
+        return { key: "main" };
+      }
+      return {};
+    });
+
+    const tool = createOpenClawTools({
+      agentSessionKey: "main",
+      agentChannel: "discord",
+    }).find((candidate) => candidate.name === "sessions_send");
+    expect(tool).toBeDefined();
+    if (!tool) {
+      throw new Error("missing sessions_send tool");
+    }
+
+    const result = await tool.execute("call-enqueue", {
+      sessionKey: "main",
+      message: "hello inbox",
+      enqueueOnly: true,
+      quiet: true,
+    });
+    expect(result.details).toMatchObject({
+      status: "accepted",
+      delivery: { status: "delivered", mode: "enqueue" },
+    });
+
+    expect(calls.some((call) => call.method === "sessions.enqueue")).toBe(true);
+    expect(calls.some((call) => call.method === "agent")).toBe(false);
   });
 
   it("sessions_send resolves sessionId inputs", async () => {

@@ -147,6 +147,10 @@ describe("sessions_send gateway loopback", () => {
     expect(details.reply).toBe("pong");
     expect(details.sessionKey).toBe("main");
 
+    // sessions_send may schedule an async announce step; flush one tick so it
+    // doesn't leak into subsequent tests in suite-scoped gateway runs.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
     const firstCall = spy.mock.calls[0]?.[0] as
       | { lane?: string; inputProvenance?: { kind?: string; sourceTool?: string } }
       | undefined;
@@ -155,6 +159,102 @@ describe("sessions_send gateway loopback", () => {
       kind: "inter_session",
       sourceTool: "sessions_send",
     });
+  });
+});
+
+describe("sessions.enqueue gateway loopback", () => {
+  it("appends message without starting agent run", async () => {
+    const spy = agentCommand as unknown as Mock<(opts: unknown) => Promise<void>>;
+    const callCountBefore = spy.mock.calls.length;
+
+    // Allow unrelated background runs (e.g. sessions_send announce flow) to complete,
+    // but fail if enqueue itself tries to start an agent run for this inbox.
+    spy.mockImplementation(async (opts: unknown) => {
+      const payload = opts as { sessionKey?: string; message?: string };
+      if (payload.sessionKey?.includes("test-inbox") || payload.message?.includes("hello")) {
+        throw new Error("agentCommand should not run for sessions.enqueue target");
+      }
+    });
+
+    const { callGateway } = await import("./call.js");
+
+    // Ensure session exists and transcript file is created.
+    const created = await callGateway({
+      method: "sessions.create",
+      params: { key: "test-inbox", label: "inbox" },
+      timeoutMs: 5000,
+    });
+    const createdEntry = (created as unknown as { entry?: { sessionFile?: string; sessionId?: string } }).entry;
+    const sessionFile = createdEntry?.sessionFile;
+    const sessionId = createdEntry?.sessionId;
+    expect(typeof sessionFile).toBe("string");
+    expect(typeof sessionId).toBe("string");
+
+    // Read from the canonical store key (sessions.enqueue resolves/canonicalizes the key).
+    const createdKey = (created as unknown as { key?: string }).key;
+    expect(typeof createdKey).toBe("string");
+
+    const enqueue = await callGateway({
+      method: "sessions.enqueue",
+      params: { key: createdKey as string, message: "hello", quiet: false, idempotencyKey: "k1" },
+      timeoutMs: 5000,
+    });
+
+    // Duplicate should be a no-op append (idempotency)
+    await callGateway({
+      method: "sessions.enqueue",
+      params: { key: createdKey as string, message: "hello", quiet: false, idempotencyKey: "k1" },
+      timeoutMs: 5000,
+    });
+
+    expect(enqueue).toMatchObject({ ok: true });
+
+    // Transcript contains the user message exactly once.
+    const before = await fs.readFile(sessionFile as string, "utf8");
+
+    const deadline = Date.now() + 2000;
+    let transcript = "";
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      transcript = await fs.readFile(sessionFile as string, "utf8");
+      const lines = transcript.split(/\r?\n/).filter((line) => line.trim().length > 0);
+      if (lines.length > 1) {
+        const parsedMessages = lines
+          .map((line) => {
+            try {
+              return JSON.parse(line) as { message?: { role?: string; content?: unknown } };
+            } catch {
+              return null;
+            }
+          })
+          .filter((value): value is { message?: { role?: string; content?: unknown } } =>
+            Boolean(value),
+          );
+
+        const userMessages = parsedMessages
+          .map((row) => row.message)
+          .filter((msg): msg is { role?: string; content?: unknown } => Boolean(msg))
+          .filter((msg) => msg.role === "user")
+          .map((msg) => msg.content);
+
+        if (
+          userMessages.includes("hello") &&
+          userMessages.filter((c) => c === "hello").length === 1
+        ) {
+          break;
+        }
+      }
+      if (Date.now() > deadline) {
+        throw new Error(
+          `timed out waiting for transcript append. sessionId=${String(sessionId)} file=${String(sessionFile)}\n--- before ---\n${before}\n--- after ---\n${transcript}`,
+        );
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    }
+
+    const callsAfter = spy.mock.calls.slice(callCountBefore);
+    expect(callsAfter.some(([arg]) => (arg as { sessionKey?: string })?.sessionKey?.includes("test-inbox")))
+      .toBe(false);
   });
 });
 

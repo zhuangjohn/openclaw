@@ -530,9 +530,12 @@ describe("gateway session utils", () => {
     } as OpenClawConfig;
 
     const result = listAgentsForGateway(cfg);
+    const expectedWorkspace = process.platform === "win32"
+      ? "E:\\tmp\\default-workspace"
+      : "/tmp/default-workspace";
     expect(result.agents[0]).toMatchObject({
       id: "main",
-      workspace: "/tmp/default-workspace",
+      workspace: expectedWorkspace,
       model: {
         primary: "openai/gpt-5.4",
         fallbacks: ["openai-codex/gpt-5.4"],

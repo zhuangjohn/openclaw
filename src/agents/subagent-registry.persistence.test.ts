@@ -8,6 +8,8 @@ import {
   clearSessionStoreCacheForTest,
   drainSessionStoreLockQueuesForTest,
 } from "../config/sessions/store.js";
+import { resetTaskFlowRegistryRuntimeForTests } from "../tasks/task-flow-registry.store.js";
+import { resetTaskRegistryRuntimeForTests } from "../tasks/task-registry.store.js";
 import { callGateway } from "../gateway/call.js";
 import { onAgentEvent } from "../infra/agent-events.js";
 import { captureEnv, withEnv } from "../test-utils/env.js";
@@ -205,6 +207,12 @@ describe("subagent registry persistence", () => {
     announceSpy.mockClear();
     __testing.setDepsForTest();
     resetSubagentRegistryForTests({ persist: false });
+
+    // On Windows the SQLite stores can keep file handles alive briefly, which can
+    // cause EBUSY when the temp state dir is removed.
+    resetTaskRegistryRuntimeForTests();
+    resetTaskFlowRegistryRuntimeForTests();
+
     await drainSessionStoreLockQueuesForTest();
     clearSessionStoreCacheForTest();
     if (tempStateDir) {

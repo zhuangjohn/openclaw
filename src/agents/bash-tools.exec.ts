@@ -1507,11 +1507,16 @@ export function createExecTool(
       rejectExecApprovalShellCommand(params.command);
 
       const inheritedBaseEnv = coerceEnv(process.env);
+      // Merge config-provided env vars into the exec environment before host-security sanitization.
+      // This keeps config env behavior consistent even when callers did not mutate process.env.
+      const mergedBaseEnv = defaults?.configEnv
+        ? { ...inheritedBaseEnv, ...defaults.configEnv }
+        : inheritedBaseEnv;
       const hostEnvResult =
         host === "sandbox"
           ? null
           : sanitizeHostExecEnvWithDiagnostics({
-              baseEnv: inheritedBaseEnv,
+              baseEnv: mergedBaseEnv,
               overrides: params.env,
               blockPathOverrides: true,
             });
@@ -1558,7 +1563,7 @@ export function createExecTool(
               sandboxEnv: sandbox.env,
               containerWorkdir: containerWorkdir ?? sandbox.containerWorkdir,
             })
-          : (hostEnvResult?.env ?? inheritedBaseEnv);
+          : (hostEnvResult?.env ?? mergedBaseEnv);
 
       if (!sandbox && host === "gateway" && !params.env?.PATH) {
         const shellPath = getShellPathFromLoginShell({

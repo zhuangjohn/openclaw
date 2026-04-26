@@ -31,6 +31,16 @@ const SUPPRESS_NOTIFICATIONS_FLAG = 1 << 12;
 const WAVEFORM_SAMPLES = 256;
 const DISCORD_OPUS_SAMPLE_RATE_HZ = 48_000;
 
+function joinTmpPath(tmpDir: string, filename: string): string {
+  // Some tests mock temp dir values as POSIX paths (e.g. "/tmp") even on Windows.
+  // Preserve the separator style of the provided temp dir instead of letting
+  // node:path coerce it to platform-native backslashes.
+  if (tmpDir.includes("/") && !tmpDir.includes("\\")) {
+    return path.posix.join(tmpDir, filename);
+  }
+  return path.join(tmpDir, filename);
+}
+
 function createRateLimitError(
   response: Response,
   body: { message: string; retry_after: number; global: boolean },
@@ -98,7 +108,7 @@ export async function generateWaveform(filePath: string): Promise<string> {
  */
 async function generateWaveformFromPcm(filePath: string): Promise<string> {
   const tempDir = resolvePreferredOpenClawTmpDir();
-  const tempPcm = path.join(tempDir, `waveform-${crypto.randomUUID()}.raw`);
+  const tempPcm = joinTmpPath(tempDir, `waveform-${crypto.randomUUID()}.raw`);
 
   try {
     // Convert to raw 16-bit signed PCM, mono, 8kHz
@@ -210,7 +220,7 @@ export async function ensureOggOpus(filePath: string): Promise<{ path: string; c
   // Always resample to 48kHz to ensure Discord voice messages play at correct speed
   // (Discord expects 48kHz; lower sample rates like 24kHz from some TTS providers cause 0.5x playback)
   const tempDir = resolvePreferredOpenClawTmpDir();
-  const outputPath = path.join(tempDir, `voice-${crypto.randomUUID()}.ogg`);
+  const outputPath = joinTmpPath(tempDir, `voice-${crypto.randomUUID()}.ogg`);
 
   await runFfmpeg([
     "-y",

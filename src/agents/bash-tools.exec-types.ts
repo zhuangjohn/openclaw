@@ -32,6 +32,11 @@ export type ExecToolDefaults = {
   notifyOnExit?: boolean;
   notifyOnExitEmptySuccess?: boolean;
   cwd?: string;
+  /**
+   * Optional OpenClaw config env.vars/env.* entries merged into the exec process.
+   * Callers should still assume host env security policy can drop keys.
+   */
+  configEnv?: Record<string, string>;
 };
 
 export type ExecElevatedDefaults = {

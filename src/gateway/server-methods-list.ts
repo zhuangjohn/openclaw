@@ -83,6 +83,7 @@ const BASE_METHODS = [
   "sessions.compaction.restore",
   "sessions.create",
   "sessions.send",
+  "sessions.enqueue",
   "sessions.abort",
   "sessions.patch",
   "sessions.reset",

@@ -1691,6 +1691,32 @@ public struct SessionsSendParams: Codable, Sendable {
     }
 }
 
+public struct SessionsEnqueueParams: Codable, Sendable {
+    public let key: String
+    public let message: String
+    public let idempotencykey: String?
+    public let quiet: Bool?
+
+    public init(
+        key: String,
+        message: String,
+        idempotencykey: String?,
+        quiet: Bool?)
+    {
+        self.key = key
+        self.message = message
+        self.idempotencykey = idempotencykey
+        self.quiet = quiet
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key
+        case message
+        case idempotencykey = "idempotencyKey"
+        case quiet
+    }
+}
+
 public struct SessionsMessagesSubscribeParams: Codable, Sendable {
     public let key: String
 

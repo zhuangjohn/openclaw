@@ -38,6 +38,13 @@ const SessionsSendToolSchema = Type.Object({
   agentId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
   message: Type.String(),
   timeoutSeconds: Type.Optional(Type.Number({ minimum: 0 })),
+  /**
+   * When true, deliver-only: append a user message to the target session transcript without
+   * starting or interrupting an agent run.
+   */
+  enqueueOnly: Type.Optional(Type.Boolean()),
+  /** When enqueueOnly=true, suppress transcript events (minimizes UI interruption). */
+  quiet: Type.Optional(Type.Boolean()),
 });
 
 type GatewayCaller = typeof callGateway;
@@ -125,6 +132,8 @@ export function createSessionsSendTool(opts?: {
         typeof params.timeoutSeconds === "number" && Number.isFinite(params.timeoutSeconds)
           ? Math.max(0, Math.floor(params.timeoutSeconds))
           : DEFAULT_SESSIONS_SEND_TIMEOUT_SECONDS;
+      const enqueueOnly = params.enqueueOnly === true;
+      const quiet = params.quiet === true;
       const timeoutMs = timeoutSeconds * 1000;
       const announceTimeoutMs = timeoutSeconds === 0 ? 30_000 : timeoutMs;
       const controlPlaneTimeoutMs =
@@ -282,6 +291,61 @@ export function createSessionsSendTool(opts?: {
           error: access.error,
           sessionKey: displayKey,
         });
+      }
+
+      if (enqueueOnly) {
+        // deliver-only: append a user message to the transcript without waking the agent.
+        // This is the "B方案" inbox delivery behavior.
+        let enqueueKey = resolvedKey;
+
+        // If label targeting was used and the session doesn't exist, create it so the
+        // label becomes a stable inbox handle.
+        if (!sessionKeyParam && labelParam) {
+          try {
+            const created = await gatewayCall<{ key?: string }>({
+              method: "sessions.create",
+              params: {
+                key: resolvedKey,
+                label: labelParam,
+                ...(labelAgentIdParam ? { agentId: normalizeAgentId(labelAgentIdParam) } : {}),
+              },
+              timeoutMs: controlPlaneTimeoutMs,
+            });
+            const createdKey = normalizeOptionalString(created?.key);
+            if (createdKey) {
+              enqueueKey = createdKey;
+            }
+          } catch {
+            // Best-effort; sessions.enqueue will still fail cleanly if the session truly doesn't exist.
+          }
+        }
+
+        try {
+          const response = await gatewayCall<{ ok?: boolean; key?: string; messageId?: string }>({
+            method: "sessions.enqueue",
+            params: {
+              key: enqueueKey,
+              message,
+              idempotencyKey,
+              ...(quiet ? { quiet: true } : {}),
+            },
+            timeoutMs: controlPlaneTimeoutMs,
+          });
+          return jsonResult({
+            runId,
+            status: "accepted",
+            sessionKey: displayKey,
+            delivery: { status: "delivered", mode: "enqueue" },
+            ...(response?.messageId ? { messageId: response.messageId } : {}),
+          });
+        } catch (err) {
+          return jsonResult({
+            runId,
+            status: "error",
+            error: formatErrorMessage(err),
+            sessionKey: displayKey,
+          });
+        }
       }
 
       // Capture the pre-run assistant snapshot before starting the nested run.

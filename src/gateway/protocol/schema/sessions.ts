@@ -106,6 +106,20 @@ export const SessionsSendParamsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const SessionsEnqueueParamsSchema = Type.Object(
+  {
+    key: NonEmptyString,
+    message: Type.String(),
+    idempotencyKey: Type.Optional(NonEmptyString),
+    /**
+     * When true, do not emit per-message transcript events (still writes to the transcript file).
+     * Useful for "inbox" delivery that should not visually interrupt the target.
+     */
+    quiet: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+);
+
 export const SessionsMessagesSubscribeParamsSchema = Type.Object(
   {
     key: NonEmptyString,

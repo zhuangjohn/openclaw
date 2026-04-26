@@ -13,6 +13,7 @@ import { clearSessionQueues } from "../../auto-reply/reply/queue/cleanup.js";
 import { normalizeReasoningLevel, normalizeThinkLevel } from "../../auto-reply/thinking.js";
 import { loadConfig } from "../../config/config.js";
 import {
+  appendUserMessageToSessionTranscript,
   loadSessionStore,
   resolveMainSessionKey,
   resolveSessionFilePath,
@@ -58,6 +59,7 @@ import {
   validateSessionsResetParams,
   validateSessionsResolveParams,
   validateSessionsSendParams,
+  validateSessionsEnqueueParams,
 } from "../protocol/index.js";
 import {
   getSessionCompactionCheckpoint,
@@ -1191,6 +1193,64 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       client,
       isWebchatConnect,
       interruptIfActive: false,
+    });
+  },
+  "sessions.enqueue": async ({ params, respond, context }) => {
+    if (!assertValidParams(params, validateSessionsEnqueueParams, "sessions.enqueue", respond)) {
+      return;
+    }
+    const p = params as { key?: unknown; message?: unknown; idempotencyKey?: unknown; quiet?: unknown };
+    const key = requireSessionKey(p.key, respond);
+    if (!key) {
+      return;
+    }
+    const { storePath, entry, canonicalKey } = loadSessionEntry(key);
+    if (!entry?.sessionId) {
+      respond(
+        false,
+        undefined,
+        errorShape(ErrorCodes.INVALID_REQUEST, `session not found: ${key}`),
+      );
+      return;
+    }
+
+    const message = typeof p.message === "string" ? p.message : "";
+    const rawIdempotencyKey = typeof p.idempotencyKey === "string" ? p.idempotencyKey : undefined;
+    const idempotencyKey = rawIdempotencyKey?.trim() ? rawIdempotencyKey.trim() : randomUUID();
+    const quiet = typeof p.quiet === "boolean" ? p.quiet : false;
+
+    const appended = await appendUserMessageToSessionTranscript({
+      sessionKey: canonicalKey,
+      text: message,
+      idempotencyKey,
+      storePath,
+      updateMode: quiet ? "none" : "inline",
+    });
+
+    if (!appended.ok) {
+      respond(
+        false,
+        undefined,
+        errorShape(
+          ErrorCodes.UNAVAILABLE,
+          `failed to append transcript message: ${appended.reason ?? "unknown error"}`,
+        ),
+      );
+      return;
+    }
+
+    respond(
+      true,
+      {
+        ok: true,
+        key: canonicalKey,
+        messageId: appended.messageId,
+      },
+      undefined,
+    );
+    emitSessionsChanged(context, {
+      sessionKey: canonicalKey,
+      reason: "enqueue",
     });
   },
   "sessions.steer": async ({ req, params, respond, context, client, isWebchatConnect }) => {

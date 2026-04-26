@@ -39,6 +39,8 @@ const INHERITED_ALLOWLIST_RATIONALE: Record<string, string> = {
   HTTP_PROXY: "Trusted inherited HTTP proxy route from operator runtime.",
   KUBECONFIG: "Trusted inherited Kubernetes config path selected by operator.",
   MANPAGER: "Trusted inherited manual-page pager preference.",
+  GH_TOKEN: "Trusted inherited GitHub CLI token from operator runtime.",
+  GITHUB_TOKEN: "Trusted inherited GitHub token from operator runtime.",
   NODE_EXTRA_CA_CERTS: "Trusted inherited extra Node CA trust roots.",
   NODE_TLS_REJECT_UNAUTHORIZED: "Trusted inherited Node TLS mode from runtime policy.",
   NO_PROXY: "Trusted inherited proxy bypass list from operator runtime.",

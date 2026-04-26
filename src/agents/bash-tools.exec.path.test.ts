@@ -276,6 +276,48 @@ describe("exec host env validation", () => {
     expect(normalizeText(result.content.find((c) => c.type === "text")?.text)).toBe("ok");
   });
 
+  it("applies config env vars into the exec child env", async () => {
+    const tool = createExecTool({
+      host: "gateway",
+      security: "full",
+      ask: "off",
+      configEnv: {
+        OPENCLAW_EXEC_CONFIG_ENV_TEST: "from-config",
+      },
+    });
+
+    const command = isWin
+      ? "Write-Output $env:OPENCLAW_EXEC_CONFIG_ENV_TEST"
+      : "printf '%s' \"${OPENCLAW_EXEC_CONFIG_ENV_TEST:-}\"";
+    const result = await tool.execute("call-config-env", {
+      command,
+      yieldMs: FOREGROUND_TEST_YIELD_MS,
+    });
+    const output = normalizeText(result.content.find((c) => c.type === "text")?.text);
+    expect(output).toBe("from-config");
+  });
+
+  it("allows GH_TOKEN/GITHUB_TOKEN when explicitly allowlisted for inherited env", async () => {
+    const tool = createExecTool({
+      host: "gateway",
+      security: "full",
+      ask: "off",
+      configEnv: {
+        GH_TOKEN: "from-config-gh", // pragma: allowlist secret
+      },
+    });
+
+    const command = isWin
+      ? "Write-Output $env:GH_TOKEN"
+      : "printf '%s' \"${GH_TOKEN:-}\"";
+    const result = await tool.execute("call-gh-token", {
+      command,
+      yieldMs: FOREGROUND_TEST_YIELD_MS,
+    });
+    const output = normalizeText(result.content.find((c) => c.type === "text")?.text);
+    expect(output).toBe("from-config-gh");
+  });
+
   it("fails closed when sandbox host is explicitly configured without sandbox runtime", async () => {
     const tool = createExecTool({ host: "sandbox", security: "full", ask: "off" });
 

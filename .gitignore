@@ -16,6 +16,7 @@ __pycache__/
 .pnpm-store
 .worktrees/
 .DS_Store
+.aet/
 **/.DS_Store
 ui/src/ui/__screenshots__/
 ui/playwright-report/

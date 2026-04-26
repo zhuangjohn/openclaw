@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { CURRENT_SESSION_VERSION, SessionManager } from "@mariozechner/pi-coding-agent";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { emitSessionTranscriptUpdate } from "../../sessions/transcript-events.js";
@@ -44,6 +45,10 @@ export type SessionTranscriptUpdateMode = "inline" | "file-only" | "none";
 
 export type SessionTranscriptAssistantMessage = Parameters<SessionManager["appendMessage"]>[0] & {
   role: "assistant";
+};
+
+export type SessionTranscriptUserMessage = Parameters<SessionManager["appendMessage"]>[0] & {
+  role: "user";
 };
 
 export async function resolveSessionTranscriptFile(params: {
@@ -228,6 +233,99 @@ export async function appendExactAssistantMessageToSessionTranscript(params: {
   return { ok: true, sessionFile, messageId };
 }
 
+export async function appendUserMessageToSessionTranscript(params: {
+  agentId?: string;
+  sessionKey: string;
+  text: string;
+  idempotencyKey?: string;
+  /** Optional override for store path (mostly for tests). */
+  storePath?: string;
+  updateMode?: SessionTranscriptUpdateMode;
+  now?: number;
+}): Promise<SessionTranscriptAppendResult> {
+  const sessionKey = params.sessionKey.trim();
+  if (!sessionKey) {
+    return { ok: false, reason: "missing sessionKey" };
+  }
+  const text = params.text?.trim() ?? "";
+  if (!text) {
+    return { ok: false, reason: "empty text" };
+  }
+
+  const storePath = params.storePath ?? resolveDefaultSessionStorePath(params.agentId);
+  const store = loadSessionStore(storePath, { skipCache: true });
+  const normalizedKey = normalizeStoreSessionKey(sessionKey);
+  const entry = (store[normalizedKey] ?? store[sessionKey]) as SessionEntry | undefined;
+  if (!entry?.sessionId) {
+    return { ok: false, reason: `unknown sessionKey: ${sessionKey}` };
+  }
+
+  let sessionFile: string;
+  try {
+    const resolvedSessionFile = await resolveAndPersistSessionFile({
+      sessionId: entry.sessionId,
+      sessionKey,
+      sessionStore: store,
+      storePath,
+      sessionEntry: entry,
+      agentId: params.agentId,
+      sessionsDir: path.dirname(storePath),
+    });
+    sessionFile = resolvedSessionFile.sessionFile;
+  } catch (err) {
+    return {
+      ok: false,
+      reason: formatErrorMessage(err),
+    };
+  }
+
+  await ensureSessionHeader({ sessionFile, sessionId: entry.sessionId });
+
+  const explicitIdempotencyKey = params.idempotencyKey;
+  const existingMessageId = explicitIdempotencyKey
+    ? await transcriptHasIdempotencyKey(sessionFile, explicitIdempotencyKey)
+    : undefined;
+  if (existingMessageId) {
+    return { ok: true, sessionFile, messageId: existingMessageId };
+  }
+
+  const now = params.now ?? Date.now();
+  const message = {
+    role: "user" as const,
+    content: text,
+    timestamp: now,
+    ...(explicitIdempotencyKey ? { idempotencyKey: explicitIdempotencyKey } : {}),
+  } as SessionTranscriptUserMessage;
+
+  // NOTE: @mariozechner/pi-coding-agent SessionManager intentionally buffers
+  // sessions that have not yet seen an assistant turn (see SessionManager#_persist).
+  // For enqueue/inbox mode we must persist user turns immediately, so we append
+  // a JSONL message entry directly.
+  const messageId = randomUUID().replace(/-/g, "").slice(0, 8);
+  const parentId = await readTranscriptLeafId(sessionFile);
+  const transcriptEntry = {
+    type: "message" as const,
+    id: messageId,
+    parentId,
+    timestamp: new Date().toISOString(),
+    message,
+  };
+  await fs.promises.appendFile(sessionFile, `${JSON.stringify(transcriptEntry)}\n`, "utf8");
+
+  switch (params.updateMode ?? "inline") {
+    case "inline":
+      emitSessionTranscriptUpdate({ sessionFile, sessionKey, message, messageId });
+      break;
+    case "file-only":
+      emitSessionTranscriptUpdate(sessionFile);
+      break;
+    case "none":
+      break;
+  }
+
+  return { ok: true, sessionFile, messageId };
+}
+
 async function transcriptHasIdempotencyKey(
   transcriptPath: string,
   idempotencyKey: string,
@@ -258,6 +356,30 @@ async function transcriptHasIdempotencyKey(
     return undefined;
   }
   return undefined;
+}
+
+async function readTranscriptLeafId(transcriptPath: string): Promise<string | null> {
+  try {
+    const raw = await fs.promises.readFile(transcriptPath, "utf-8");
+    const lines = raw.split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      if (!line?.trim()) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(line) as { id?: unknown; type?: unknown };
+        if (parsed.type === "message" && typeof parsed.id === "string" && parsed.id) {
+          return parsed.id;
+        }
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function isRedundantDeliveryMirror(message: SessionTranscriptAssistantMessage): boolean {

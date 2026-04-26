@@ -392,7 +392,20 @@ const runDisallowedElevationCase = async ({
   if (expectedOutputIncludes === undefined) {
     throw new Error("expected text assertion value");
   }
-  expect(readTextContent(result.content) ?? "").toContain(expectedOutputIncludes);
+
+  const status = readProcessStatusOrRunning(result.details);
+  if (status === PROCESS_STATUS_COMPLETED) {
+    expect(readTextContent(result.content) ?? "").toContain(expectedOutputIncludes);
+    return;
+  }
+
+  // On Windows, shell startup can race the shorter backgroundMs used in this case.
+  // When the command backgrounds, poll the session and assert on the final output.
+  const sessionId = requireRunningSessionId(result);
+  await waitForCompletion(sessionId);
+  const pollResult = await pollProcessSession({ tool: processTool, sessionId });
+  expect(pollResult.status).toBe(PROCESS_STATUS_COMPLETED);
+  expect(pollResult.output ?? "").toContain(expectedOutputIncludes);
 };
 const runShortLogExpectationCase = async ({
   lines,
