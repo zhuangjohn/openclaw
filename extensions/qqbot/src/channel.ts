@@ -1,6 +1,12 @@
+import { jsonResult, readStringParam } from "openclaw/plugin-sdk/channel-actions";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-runtime";
 import type { ChannelPlugin } from "openclaw/plugin-sdk/core";
-import { initApiConfig } from "./api.js";
+import {
+  getAccessToken,
+  initApiConfig,
+  sendC2CFileMessage,
+  sendGroupFileMessage,
+} from "./api.js";
 import { qqbotConfigAdapter, qqbotMeta, qqbotSetupAdapterShared } from "./channel-config-shared.js";
 import { qqbotChannelConfigSchema } from "./config-schema.js";
 import { DEFAULT_ACCOUNT_ID, resolveQQBotAccount } from "./config.js";
@@ -29,6 +35,86 @@ function loadOutboundModule(): Promise<QQBotOutboundModule> {
   return _outboundModulePromise;
 }
 
+function resolveQQBotTarget(to: string):
+  | { type: "c2c"; id: string }
+  | { type: "group"; id: string }
+  | { type: "unsupported"; id: string } {
+  const normalized = to.replace(/^qqbot:/i, "");
+  if (normalized.startsWith("c2c:")) {
+    return { type: "c2c", id: normalized.slice("c2c:".length) };
+  }
+  if (normalized.startsWith("group:")) {
+    return { type: "group", id: normalized.slice("group:".length) };
+  }
+  return { type: "unsupported", id: normalized };
+}
+
+async function handleQQBotAttachmentAction(params: {
+  action: string;
+  rawParams: Record<string, unknown>;
+  cfg: OpenClawConfig;
+  accountId?: string | null;
+  replyToId?: string | number | null;
+}) {
+  const to = readStringParam(params.rawParams, "to", { required: true });
+  const buffer = readStringParam(params.rawParams, "buffer", {
+    required: true,
+    trim: false,
+    label: "buffer",
+  });
+  const filename = readStringParam(params.rawParams, "filename") ?? "attachment";
+  const replyTo =
+    readStringParam(params.rawParams, "replyTo") ??
+    (typeof params.replyToId === "string" || typeof params.replyToId === "number"
+      ? String(params.replyToId)
+      : undefined);
+  const account = resolveQQBotAccount(params.cfg, params.accountId);
+
+  if (!account.appId || !account.clientSecret) {
+    throw new Error("QQBot attachment actions require appId and clientSecret.");
+  }
+
+  const target = resolveQQBotTarget(to);
+  if (target.type === "unsupported") {
+    throw new Error(
+      `QQBot ${params.action} supports qqbot:c2c:<openid> and qqbot:group:<openid> targets.`,
+    );
+  }
+
+  initApiConfig(account.appId, { markdownSupport: account.markdownSupport });
+  const token = await getAccessToken(account.appId, account.clientSecret);
+  const result =
+    target.type === "c2c"
+      ? await sendC2CFileMessage(
+          account.appId,
+          token,
+          target.id,
+          buffer,
+          undefined,
+          replyTo,
+          filename,
+          filename,
+        )
+      : await sendGroupFileMessage(
+          account.appId,
+          token,
+          target.id,
+          buffer,
+          undefined,
+          replyTo,
+          filename,
+        );
+
+  return jsonResult({
+    ok: true,
+    channel: "qqbot",
+    action: params.action,
+    messageId: result.id,
+    timestamp: result.timestamp,
+    filename,
+  });
+}
+
 export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
   id: "qqbot",
   setupWizard: qqbotSetupWizard,
@@ -54,6 +140,19 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
   },
   setup: {
     ...qqbotSetupAdapterShared,
+  },
+  actions: {
+    describeMessageTool: () => ({ actions: ["sendAttachment", "upload-file"] }),
+    supportsAction: ({ action }) => action === "sendAttachment" || action === "upload-file",
+    handleAction: async ({ action, params, cfg, accountId, toolContext }) => {
+      return await handleQQBotAttachmentAction({
+        action,
+        rawParams: params,
+        cfg,
+        accountId,
+        replyToId: toolContext?.currentMessageId,
+      });
+    },
   },
   messaging: {
     /** Normalize common QQ Bot target formats into the canonical qqbot:... form. */
